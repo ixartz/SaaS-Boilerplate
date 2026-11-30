@@ -1,0 +1,102 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: saas-boilerplate
+  labels:
+    app.kubernetes.io/name: saas-boilerplate
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: saas-boilerplate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: saas-boilerplate
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: web
+          # Pin the image by digest so the running artifact matches the reviewed
+          # commit and cannot be replaced by a moving tag.
+          image: ghcr.io/OWNER/saas-boilerplate@sha256:REPLACE_WITH_DIGEST
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: PORT
+              value: '3000'
+            # The standalone server binds to $HOSTNAME. A pod gets the pod
+            # name as its hostname, which is not an address the server can
+            # bind to, so the wildcard address is set explicitly.
+            - name: HOSTNAME
+              value: 0.0.0.0
+            - name: NEXT_PUBLIC_APP_URL
+              value: https://app.example.com
+            - name: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+              value: pk_test_REPLACE_ME
+            - name: CLERK_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: saas-boilerplate
+                  key: CLERK_SECRET_KEY
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: saas-boilerplate
+                  key: DATABASE_URL
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            # Next.js writes the incremental cache to disk, so it needs a
+            # writable volume next to the read-only root filesystem.
+            - name: cache
+              mountPath: /app/.next/cache
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: cache
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

@@ -6,6 +6,9 @@ import './src/libs/Env';
 
 // Define the base Next.js configuration
 const baseConfig: NextConfig = {
+  // Emit a self-contained server bundle in `.next/standalone` so the
+  // container image can run without a full `node_modules` tree.
+  output: 'standalone',
   devIndicators: {
     position: 'bottom-right',
   },

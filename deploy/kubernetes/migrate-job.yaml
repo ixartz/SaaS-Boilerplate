@@ -1,0 +1,65 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: saas-boilerplate-migrate
+  labels:
+    app.kubernetes.io/name: saas-boilerplate
+    app.kubernetes.io/component: migrate
+spec:
+  # The job is the only writer of the schema, so it must not be retried
+  # indefinitely: drizzle-kit applies every migration inside a transaction,
+  # so a failed attempt leaves the database unchanged.
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: saas-boilerplate
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: migrate
+          # The migrator image carries drizzle-kit, the application image
+          # does not. Pin it by digest, like the application image.
+          image: ghcr.io/OWNER/saas-boilerplate-migrator@sha256:REPLACE_WITH_DIGEST
+          imagePullPolicy: IfNotPresent
+          command:
+            - npm
+            - run
+            - db:migrate
+          env:
+            - name: NODE_ENV
+              value: production
+            # npm writes its cache and its logs inside the cache directory,
+            # which has to live on the writable volume.
+            - name: npm_config_cache
+              value: /tmp/.npm
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: saas-boilerplate
+                  key: DATABASE_URL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

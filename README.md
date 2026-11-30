@@ -426,6 +426,63 @@ You also need to defined the environment variables `CLERK_SECRET_KEY` using your
 
 This command starts a local server using the production build. You can now open http://localhost:3000 in your preferred browser to see the result.
 
+### Run with Docker
+
+The repository ships a multi-stage `Dockerfile` that builds two images:
+
+- `runner` — the Next.js standalone server. It contains only the dependencies that Next.js traced while building, so it ships no compilers, no test runners and no migration tooling.
+- `migrator` — applies the pending database migrations. It keeps the full dependency tree, because `drizzle-kit` is a development tool.
+
+```shell
+$ docker build --target runner \
+  --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_xxx \
+  --build-arg NEXT_PUBLIC_APP_URL=https://app.example.com \
+  -t saas-boilerplate .
+$ docker build --target migrator -t saas-boilerplate-migrator .
+```
+
+`NEXT_PUBLIC_*` variables are embedded into the client bundle at build time, so they must be passed as build arguments. `CLERK_SECRET_KEY` and `DATABASE_URL` are read at runtime and should never be baked into the image.
+
+Apply the migrations once, then start the server:
+
+```shell
+$ docker run --rm --env-file .env saas-boilerplate-migrator
+$ docker run --rm -p 3000:3000 --env-file .env saas-boilerplate
+```
+
+The application container does not run the migrations on startup on purpose. `CREATE TABLE` is not idempotent, so two containers starting at the same time could apply the same migration and one of them would fail. Run the migrator image as a single job before the application is rolled out.
+
+The container exposes `/api/health`, which returns `200` with a JSON body without contacting the database. It is used by the image health check and by the Kubernetes probes.
+
+### Deploy to Kubernetes
+
+The `deploy/kubernetes` directory contains a `Namespace`, a `Job` that applies the migrations, a `Deployment` and a `Service`. The Deployment runs two replicas with a rolling update, resource requests and limits, a non-root security context, and readiness/liveness/startup probes against `/api/health`.
+
+Create the secret holding the server-side values before applying the manifests:
+
+```shell
+$ kubectl create secret generic saas-boilerplate \
+  --from-literal=CLERK_SECRET_KEY=sk_test_xxx \
+  --from-literal=DATABASE_URL=postgresql://user:password@host:5432/postgres
+```
+
+Update the `image` field in `deployment.yaml` and `migrate-job.yaml` to the digest of the images you built, so the running artifact matches the reviewed commit.
+
+Apply the migration job first and wait for it to finish, so that the application never starts against an outdated schema:
+
+```shell
+$ kubectl apply -f deploy/kubernetes/namespace.yaml
+$ kubectl apply -f deploy/kubernetes/migrate-job.yaml
+$ kubectl wait --for=condition=complete job/saas-boilerplate-migrate --timeout=120s
+$ kubectl apply -f deploy/kubernetes/deployment.yaml -f deploy/kubernetes/service.yaml
+```
+
+`kubectl apply` does not re-run a job that already exists, so delete the job before applying it again:
+
+```shell
+$ kubectl delete job saas-boilerplate-migrate --ignore-not-found
+```
+
 ### Error Monitoring
 
 The project uses [Sentry](https://sentry.io/for/nextjs/?utm_source=github&utm_medium=paid-community&utm_campaign=general-fy25q1-nextjs&utm_content=github-banner-nextjsboilerplate-logo) to monitor errors. In the development environment, no additional setup is needed: NextJS SaaS Boilerplate is pre-configured to use Sentry and Spotlight (Sentry for Development). All errors will automatically be sent to your local Spotlight instance, allowing you to experience Sentry locally.
